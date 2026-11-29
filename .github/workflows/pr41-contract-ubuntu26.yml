@@ -1,0 +1,34 @@
+name: PR 41 contract comparison
+on:
+  push:
+    branches: [codex/pr41-contract-ubuntu26]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 4
+      - uses: dtolnay/rust-toolchain@1.98.0
+      - name: Compare base and patch
+        shell: bash
+        run: |
+          lscpu
+          ldd --version
+          rustc -vV
+          for revision in 063398552190e9e8a1077338d6cbc4e902c387ed 3b483c2bdbb3118b6bf9a8f183383ede2bd54389; do
+            git checkout --detach "$revision"
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/target-$revision"
+            export INKVEC_CONTRACT_REQUIRE_HASH=1
+            unset INKVEC_BLESS
+            echo "::group::$revision"
+            if cargo test --release --locked -p inkvec -p inkvec-ffi --test contract; then
+              echo "CONTRACT_RESULT $revision passed"
+            else
+              echo "CONTRACT_RESULT $revision failed"
+            fi
+            echo "::endgroup::"
+          done
