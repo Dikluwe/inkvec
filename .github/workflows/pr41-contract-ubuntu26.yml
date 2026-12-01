@@ -1,4 +1,4 @@
-name: PR 41 exact boundary traces
+name: PR 41 exact planar traces
 on:
   push:
     branches: [codex/pr41-contract-ubuntu26]
@@ -16,7 +16,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          diag="$RUNNER_TEMP/pr41-bit-traces"
+          diag="$RUNNER_TEMP/pr41-planar-traces"
           mkdir "$diag"
           read -r payload_ref payload_sha < .github/diagnostics/pr41-payload.txt
           git fetch --depth=1 origin "refs/heads/$payload_ref"
@@ -26,7 +26,7 @@ jobs:
           git checkout --detach 063398552190e9e8a1077338d6cbc4e902c387ed
           export INKVEC_DIAG_CONTRACT_DIR="$PWD/bindings/contract"
           export INKVEC_CONTRACT_REQUIRE_HASH=1 RAYON_NUM_THREADS=1
-          export INKVEC_BOPTDBG=1
+          export INKVEC_PLANAR_BITS=1
           unset INKVEC_BLESS GLIBC_TUNABLES
           export INKVEC_DIAG_SVG="$diag/tiny_defaults.svg"
           status=0
@@ -34,12 +34,12 @@ jobs:
           printf 'contract exit=%s\n' "$status"
           sha256sum "$diag/tiny_defaults.svg"
           wc -l "$diag/trace.log"
-          grep '^\[bits\]' "$diag/trace.log" > "$diag/bits.log"
+          grep '^\[planar-bits\]' "$diag/trace.log" > "$diag/bits.log"
           ldd --version > "$diag/glibc.txt"
           lscpu > "$diag/cpu.txt"
           rm "$diag/contract"
       - uses: actions/upload-artifact@v7
         with:
-          name: pr41-exact-boundary-traces
-          path: ${{ runner.temp }}/pr41-bit-traces/
+          name: pr41-exact-planar-traces
+          path: ${{ runner.temp }}/pr41-planar-traces/
           retention-days: 7
