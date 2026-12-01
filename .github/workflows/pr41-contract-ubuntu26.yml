@@ -1,4 +1,4 @@
-name: PR 41 contract comparison
+name: PR 41 crossed contract diagnosis
 on:
   push:
     branches: [codex/pr41-contract-ubuntu26]
@@ -11,24 +11,65 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 4
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@1.98.0
-      - name: Compare base and patch
+      - name: Capture the base contract across builds and runtime settings
         shell: bash
+        env:
+          BASE: 063398552190e9e8a1077338d6cbc4e902c387ed
         run: |
-          lscpu
-          ldd --version
-          rustc -vV
-          for revision in 063398552190e9e8a1077338d6cbc4e902c387ed 3b483c2bdbb3118b6bf9a8f183383ede2bd54389; do
-            git checkout --detach "$revision"
-            export CARGO_TARGET_DIR="$RUNNER_TEMP/target-$revision"
-            export INKVEC_CONTRACT_REQUIRE_HASH=1
-            unset INKVEC_BLESS
-            echo "::group::$revision"
-            if cargo test --release --locked -p inkvec -p inkvec-ffi --test contract; then
-              echo "CONTRACT_RESULT $revision passed"
-            else
-              echo "CONTRACT_RESULT $revision failed"
-            fi
-            echo "::endgroup::"
+          set -euo pipefail
+          diag="$RUNNER_TEMP/crossed-contract"
+          mkdir "$diag"
+          {
+            lscpu
+            ldd --version
+            rustc -vV
+            dpkg-query -W libc6 libgcc-s1 binutils
+          } | tee "$diag/runner.txt"
+          git show HEAD:.github/diagnostics/pr41-capture.patch > "$diag/capture.patch"
+          read -r payload_ref payload_sha < <(git show HEAD:.github/diagnostics/pr41-payload.txt)
+          git fetch --depth=1 origin "refs/heads/$payload_ref"
+          git show FETCH_HEAD:contract > "$diag/contract-local"
+          printf '%s  %s\n' "$payload_sha" "$diag/contract-local" | sha256sum -c
+          chmod +x "$diag/contract-local"
+          git checkout --detach "$BASE"
+          git apply --unidiff-zero "$diag/capture.patch"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/cargo-target"
+          cargo test --release --locked -p inkvec --test contract --no-run --message-format=json > "$diag/build.jsonl"
+          ci_binary="$(jq -rs '[.[] | select(.reason == "compiler-artifact" and .target.name == "contract" and .executable != null)][0].executable' "$diag/build.jsonl")"
+          cp "$ci_binary" "$diag/contract-ci"
+          export INKVEC_DIAG_CONTRACT_DIR="$PWD/bindings/contract"
+          export INKVEC_CONTRACT_REQUIRE_HASH=1
+          unset INKVEC_BLESS GLIBC_TUNABLES RAYON_NUM_THREADS
+          for build in ci local; do
+            executable="$diag/contract-$build"
+            sha256sum "$executable" | tee -a "$diag/binaries.sha256"
+            objdump -T "$executable" > "$diag/objdump-$build.txt"
+            ldd "$executable" > "$diag/ldd-$build.txt"
+            for variant in baseline no-avx512f scalar-hwcaps rayon-1; do
+              settings=()
+              case "$variant" in
+                no-avx512f) settings+=(GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX512F) ;;
+                scalar-hwcaps) settings+=(GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX512F,-AVX2,-FMA,-AVX) ;;
+                rayon-1) settings+=(RAYON_NUM_THREADS=1) ;;
+              esac
+              name="$build-$variant"
+              status=0
+              env "${settings[@]}" INKVEC_DIAG_SVG="$diag/$name.svg" \
+                "$executable" --nocapture > "$diag/$name.log" 2>&1 || status=$?
+              printf '%s exit=%s\n' "$name" "$status" | tee -a "$diag/results.txt"
+              if [[ -f "$diag/$name.svg" ]]; then
+                wc -c "$diag/$name.svg" | tee -a "$diag/results.txt"
+                sha256sum "$diag/$name.svg" | tee -a "$diag/results.txt"
+              fi
+              rg 'tiny_defaults|test result' "$diag/$name.log" || cat "$diag/$name.log"
+            done
           done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pr41-crossed-contract
+          path: ${{ runner.temp }}/crossed-contract/
+          retention-days: 7
+          if-no-files-found: error

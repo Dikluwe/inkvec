@@ -1,0 +1,15 @@
+--- a/crates/inkvec/tests/contract.rs
++++ b/crates/inkvec/tests/contract.rs
+@@ -28 +28,5 @@
+-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bindings/contract")
++    std::env::var_os("INKVEC_DIAG_CONTRACT_DIR")
++        .map(PathBuf::from)
++        .unwrap_or_else(|| {
++            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bindings/contract")
++        })
+@@ -76,0 +81,5 @@
++        if name == "tiny_defaults" {
++            if let (Some(path), Some(svg)) = (std::env::var_os("INKVEC_DIAG_SVG"), &svg) {
++                std::fs::write(path, svg.as_bytes()).expect("write diagnostic SVG");
++            }
++        }
