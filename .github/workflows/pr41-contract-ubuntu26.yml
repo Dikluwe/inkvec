@@ -1,4 +1,4 @@
-name: PR 41 exact sigma traces
+name: PR 41 libm runtime identity
 on:
   push:
     branches: [codex/pr41-contract-ubuntu26]
@@ -7,39 +7,26 @@ permissions:
 jobs:
   trace:
     runs-on: ubuntu-26.04
-    timeout-minutes: 12
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Trace existing contract binary
+      - name: Capture libm and its resolved hypot implementation
         shell: bash
         run: |
           set -euo pipefail
-          diag="$RUNNER_TEMP/pr41-sigma-traces"
+          diag="$RUNNER_TEMP/pr41-libm"
           mkdir "$diag"
-          read -r payload_ref payload_sha < .github/diagnostics/pr41-payload.txt
-          git fetch --depth=1 origin "refs/heads/$payload_ref"
-          git show FETCH_HEAD:contract > "$diag/contract"
-          printf '%s  %s\n' "$payload_sha" "$diag/contract" | sha256sum -c
-          chmod +x "$diag/contract"
-          git checkout --detach 063398552190e9e8a1077338d6cbc4e902c387ed
-          export INKVEC_DIAG_CONTRACT_DIR="$PWD/bindings/contract"
-          export INKVEC_CONTRACT_REQUIRE_HASH=1 RAYON_NUM_THREADS=1
-          export INKVEC_SIGMA_BITS=1
-          unset INKVEC_BLESS GLIBC_TUNABLES
-          export INKVEC_DIAG_SVG="$diag/tiny_defaults.svg"
-          status=0
-          "$diag/contract" --nocapture > "$diag/trace.log" 2>&1 || status=$?
-          printf 'contract exit=%s\n' "$status"
-          sha256sum "$diag/tiny_defaults.svg"
-          wc -l "$diag/trace.log"
-          grep '^\[sigma-bits\]' "$diag/trace.log" > "$diag/bits.log"
-          ldd --version > "$diag/glibc.txt"
+          dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' libc6 | tee "$diag/package.txt"
+          for file in libm.so.6 libc.so.6 ld-linux-x86-64.so.2; do
+            sha256sum "/lib/x86_64-linux-gnu/$file"
+          done | tee "$diag/runtime.sha256"
+          cp /lib/x86_64-linux-gnu/libm.so.6 "$diag/libm.so.6"
+          cc -O2 .github/diagnostics/pr41-hypot-probe.c -o "$diag/probe" -lm -ldl
+          env -u GLIBC_TUNABLES "$diag/probe" | tee "$diag/probe.log"
+          GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX512F,-AVX2,-FMA,-AVX "$diag/probe" | tee "$diag/probe-masked.log"
           lscpu > "$diag/cpu.txt"
-          rm "$diag/contract"
       - uses: actions/upload-artifact@v7
         with:
-          name: pr41-exact-sigma-traces
-          path: ${{ runner.temp }}/pr41-sigma-traces/
+          name: pr41-runner-libm
+          path: ${{ runner.temp }}/pr41-libm/
           retention-days: 7
