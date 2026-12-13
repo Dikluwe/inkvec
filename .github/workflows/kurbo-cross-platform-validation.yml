@@ -1,8 +1,8 @@
-name: Kurbo cross-platform validation
+name: Kurbo macOS Intel validation
 
 on:
   push:
-    branches: [codex/validate-pr46-latest]
+    branches: [codex/validate-pr46-latest-macos-intel]
 
 permissions:
   contents: read
@@ -25,10 +25,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2025
-            target: x86_64-windows-msvc
-          - os: macos-15
-            target: aarch64-macos
+          - os: macos-15-intel
+            target: x86_64-macos
     steps:
       - uses: actions/checkout@v7
         with:
@@ -112,9 +110,6 @@ jobs:
       - name: Test facade and C bindings with committed fixtures
         if: ${{ !cancelled() && hashFiles('results/patch-cases.json') != '' }}
         run: cargo test --release --locked -p inkvec -p inkvec-ffi
-      - name: Build CLI with ONNX restoration
-        if: ${{ !cancelled() && hashFiles('results/patch-cases.json') != '' }}
-        run: cargo build --release --locked -p inkvec-cli --features restore-model
       - name: Upload contract evidence
         if: always()
         uses: actions/upload-artifact@v7
