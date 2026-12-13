@@ -1,0 +1,22 @@
+name: PR 46 Windows regression validation
+
+on:
+  push:
+    branches: [codex/validate-pr46-windows-ci-fixes]
+
+permissions:
+  contents: read
+
+jobs:
+  workspace:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.0
+      - name: Arc regression
+        run: cargo test --release --locked -p inkvec-svgmin --lib path::tests::refit_
+      - name: Test workspace
+        run: cargo test --release --locked --workspace
