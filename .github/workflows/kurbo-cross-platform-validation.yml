@@ -28,7 +28,7 @@ jobs:
           - os: windows-2025
             target: x86_64-windows-msvc
           - os: macos-15
-            target: aarch64-apple-darwin
+            target: aarch64-macos
     steps:
       - uses: actions/checkout@v7
         with:
@@ -46,6 +46,7 @@ jobs:
           git rev-parse HEAD "$BASE_SHA" > results/commits.txt
           rustc -vV > results/rustc.txt
           cp bindings/contract/cases.json results/committed-cases.json
+          cp base/bindings/contract/cases.json results/upstream-cases.json
           cd base
           INKVEC_BLESS=add cargo test --release --locked -p inkvec --test contract
           cp bindings/contract/cases.json ../results/base-cases.json
@@ -73,27 +74,39 @@ jobs:
               return {c["name"]: {"expect": c["expect"], "svg": c.get("svg", {}).get(target)}
                       for c in doc["cases"]}
 
-          base, patch, committed = (cases(rev) for rev in ("base", "patch", "committed"))
-          keys = base.keys() | patch.keys() | committed.keys()
+          base, patch, committed, upstream = (cases(rev) for rev in ("base", "patch", "committed", "upstream"))
+          keys = base.keys() | patch.keys() | committed.keys() | upstream.keys()
           changed = {k: {"base": base.get(k), "patch": patch.get(k)}
                      for k in sorted(keys) if base.get(k) != patch.get(k)}
           reference = {k: c["svg"] for k, c in committed.items() if c["svg"] is not None}
           mismatch = {k: {"committed": digest, "patch": patch.get(k, {}).get("svg")}
                       for k, digest in reference.items() if patch.get(k, {}).get("svg") != digest}
+          old_reference = {k: c["svg"] for k, c in upstream.items() if c["svg"] is not None}
+          base_mismatch = {k: {"committed": digest, "base": base.get(k, {}).get("svg")}
+                           for k, digest in old_reference.items() if base.get(k, {}).get("svg") != digest}
+          documented = {
+              k: change for k, change in changed.items()
+              if k in reference and k in old_reference
+              and base[k] == upstream[k] and patch[k] == committed[k]
+          }
+          unexpected = {k: change for k, change in changed.items() if k not in documented}
           expected_svgs = sum("error" not in c["expect"] for c in committed.values())
           captured_base = sum(c["svg"] is not None for c in base.values())
           captured_patch = sum(c["svg"] is not None for c in patch.values())
           verdict = dict(target=target, cases=len(keys), expected_svgs=expected_svgs,
                          base_svgs=captured_base, patch_svgs=captured_patch,
-                         recorded_hashes=len(reference), changed=changed, recorded_mismatches=mismatch)
+                         recorded_hashes=len(reference), changed=changed, documented_changes=documented,
+                         unexpected_changes=unexpected, recorded_mismatches=mismatch,
+                         base_recorded_mismatches=base_mismatch)
           text = json.dumps(verdict, indent=2) + "\n"
           (output / "comparison.json").write_text(text, encoding="utf-8")
           print(text, end="")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
               f.write(f"### {target}\n\n"
                       f"{len(keys)} cases, {captured_patch} SVG outputs, {len(changed)} differences from 0.3.2, "
+                      f"{len(documented)} already recorded in the PR snapshots, "
                       f"{len(mismatch)} differences from {len(reference)} recorded hashes.\n")
-          if changed or mismatch or not captured_base == captured_patch == expected_svgs:
+          if unexpected or mismatch or base_mismatch or not captured_base == captured_patch == expected_svgs:
               raise SystemExit(1)
           PY
       - name: Test facade and C bindings with committed fixtures
