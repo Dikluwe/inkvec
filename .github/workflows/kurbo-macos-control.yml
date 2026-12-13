@@ -1,0 +1,79 @@
+name: Kurbo macOS published-control comparison
+
+on:
+  push:
+    branches: [codex/validate-pr46-032-macos-control]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CONTRACT_TARGET: aarch64-macos
+  CONTROL_SHA: 216635020b6e4307c5353c9fbc1b0242c2df5b7d
+
+jobs:
+  compare:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Record published PR 46 on 0.3.2
+        shell: bash
+        run: |
+          git worktree add --detach published "$CONTROL_SHA"
+          mkdir -p results
+          git rev-parse HEAD "$CONTROL_SHA" > results/commits.txt
+          rustc -vV > results/rustc.txt
+          cd published
+          INKVEC_BLESS=add cargo test --release --locked -p inkvec --test contract
+          cp bindings/contract/cases.json ../results/published-cases.json
+          cargo clean
+      - name: Record adapted patch
+        shell: bash
+        run: |
+          INKVEC_BLESS=add cargo test --release --locked -p inkvec --test contract
+          cp bindings/contract/cases.json results/patch-cases.json
+      - name: Compare sizes and SHA-256 hashes
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          target = os.environ["CONTRACT_TARGET"]
+          output = Path("results")
+          def read(name):
+              ref = json.loads((output / f"{name}-cases.json").read_text(encoding="utf-8"))
+              return {entry["name"]: dict(expect=entry["expect"], svg=entry.get("svg", {}).get(target))
+                      for entry in ref["cases"]}
+
+          previous, patch = read("published"), read("patch")
+          differences = {name: dict(published=previous.get(name), patch=patch.get(name))
+                         for name in sorted(previous.keys() | patch.keys())
+                         if previous.get(name) != patch.get(name)}
+          old_count, new_count = [sum(x["svg"] is not None for x in doc.values())
+                                   for doc in (previous, patch)]
+          report = dict(target=target, cases=len(previous), published_svgs=old_count,
+                        patch_svgs=new_count, differences=differences)
+          message = json.dumps(report, indent=2) + "\n"
+          (output / "comparison.json").write_text(message, encoding="utf-8")
+          print(message, end="")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write(f"{new_count} SVGs, {len(differences)} differences against the published PR on 0.3.2.\n")
+          if differences or not old_count == new_count == 12:
+              raise SystemExit(1)
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-published-control
+          path: results/
