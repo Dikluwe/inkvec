@@ -1,8 +1,8 @@
-name: Kurbo macOS published-control comparison
+name: Kurbo macOS 26 published-control comparison
 
 on:
   push:
-    branches: [codex/validate-pr46-032-macos-control]
+    branches: [codex/validate-pr46-032-macos26-control]
 
 permissions:
   contents: read
@@ -15,7 +15,7 @@ env:
 
 jobs:
   compare:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
