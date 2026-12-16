@@ -1,0 +1,70 @@
+name: PR 46 hypot experiment
+
+on:
+  push:
+    branches: [codex/validate-pr46-hypot]
+
+permissions:
+  contents: read
+
+jobs:
+  experiment:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    env:
+      MAIN_SHA: 4b3925ba723dfc4f56d0273a9a8267b104290bf3
+      PR_SHA: 873d6d15d6f183b0d681015ef4c68ee5db61e156
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Check hypot and collect actual contract outputs
+        shell: bash
+        run: |
+          mkdir -p results bins
+          git rev-parse HEAD "$MAIN_SHA" "$PR_SHA" > results/commits.txt
+          rustc -vV > results/rustc.txt
+          cargo test --release --locked -p inkvec-core hypot_
+          INKVEC_BLESS=1 cargo test --release --locked -p inkvec --test contract
+          cp bindings/contract/cases.json results/contract.json
+          git restore bindings/contract/cases.json
+      - name: Build benchmark binaries
+        shell: bash
+        run: |
+          export CARGO_TARGET_DIR="$(python -c 'from pathlib import Path; print(Path("target").resolve())')"
+          suffix=
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
+          cargo build --release --locked -p inkvec-cli --bin inkvec
+          cp "target/release/inkvec$suffix" "bins/candidate$suffix"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            for variant in main pr; do
+              sha="$MAIN_SHA"
+              if [[ "$variant" == pr ]]; then sha="$PR_SHA"; fi
+              git worktree add --detach "$variant" "$sha"
+              (cd "$variant" && cargo build --release --locked -p inkvec-cli --bin inkvec)
+              cp "target/release/inkvec$suffix" "bins/$variant$suffix"
+            done
+          fi
+      - name: Trace 35 icons in Quality and Fast
+        shell: bash
+        run: |
+          args=(--runs 1 --exe candidate=bins/candidate)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            args=(--runs 3 --exe main=bins/main.exe --exe pr=bins/pr.exe --exe candidate=bins/candidate.exe)
+          fi
+          set -o pipefail
+          python tools/pr46_hypot_measure.py --out results/bench.json "${args[@]}" | tee results/bench.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: hypot-${{ matrix.os }}
+          path: results/
