@@ -1,0 +1,59 @@
+name: PR 46 deterministic sRGB validation
+
+on:
+  push:
+    branches: [codex/validate-pr46-srgb-windows]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 55
+    env:
+      MAIN_SHA: 4b3925ba723dfc4f56d0273a9a8267b104290bf3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Test the sRGB power and collect actual contract hashes
+        shell: bash
+        run: |
+          mkdir -p results bins
+          git rev-parse HEAD "$MAIN_SHA" > results/commits.txt
+          rustc -vV > results/rustc.txt
+          cargo test --release --locked -p inkvec-trace --lib srgb_pow::tests
+          INKVEC_BLESS=1 cargo test --release --locked -p inkvec --test contract
+          cp bindings/contract/cases.json results/contract.json
+          git restore bindings/contract/cases.json
+      - name: Build the candidate and main in separate targets
+        shell: bash
+        run: |
+          cargo build --release --locked -p inkvec-cli --bin inkvec
+          cp target/release/inkvec.exe bins/encode.exe
+          git worktree add --detach control "$MAIN_SHA"
+          (cd control && cargo build --release --locked -p inkvec-cli --bin inkvec)
+          cp control/target/release/inkvec.exe bins/main.exe
+      - name: Benchmark Fast against main
+        shell: bash
+        run: |
+          set -o pipefail
+          python tools/pr46_srgb_measure.py --out results/fast.json --runs 10 \
+            --exe main=bins/main.exe --exe encode=bins/encode.exe | tee results/fast.log
+      - name: Collect hashes for the same 35 icons in Quality
+        shell: bash
+        run: |
+          set -o pipefail
+          python tools/pr46_srgb_measure.py --out results/quality.json --mode quality --runs 1 \
+            --exe encode=bins/encode.exe | tee results/quality.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: deterministic-srgb-windows
+          path: results/
