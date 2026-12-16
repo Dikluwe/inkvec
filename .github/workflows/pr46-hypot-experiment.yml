@@ -2,7 +2,7 @@ name: PR 46 hypot experiment
 
 on:
   push:
-    branches: [codex/validate-pr46-hypot]
+    branches: [codex/validate-pr46-hypot-mac-arm]
 
 permissions:
   contents: read
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: [macos-26]
     env:
       MAIN_SHA: 4b3925ba723dfc4f56d0273a9a8267b104290bf3
       PR_SHA: 873d6d15d6f183b0d681015ef4c68ee5db61e156
