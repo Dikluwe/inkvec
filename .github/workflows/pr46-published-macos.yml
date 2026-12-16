@@ -1,0 +1,50 @@
+name: PR 46 macOS Intel verification
+
+on:
+  push:
+    branches: [codex/validate-pr46-published-macos]
+
+permissions:
+  contents: read
+
+jobs:
+  workspace:
+    runs-on: macos-15-intel
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.0
+      - name: Compare the actual contract with the registered Linux and Windows hashes
+        shell: bash
+        run: |
+          mkdir -p results
+          cp bindings/contract/cases.json results/registered-cases.json
+          INKVEC_BLESS=1 cargo test --release --locked -p inkvec --test contract
+          cp bindings/contract/cases.json results/macos-cases.json
+          git restore bindings/contract/cases.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          def cases(name):
+              return {r['name']: r for r in json.loads(Path(f'results/{name}-cases.json').read_text())['cases']}
+          registered, mac = cases('registered'), cases('macos')
+          assert registered.keys() == mac.keys()
+          for name, expected in registered.items():
+              actual = mac[name]
+              assert actual['expect'] == expected['expect'], name
+              assert ('svg' in actual) == ('svg' in expected), name
+              if 'svg' in expected:
+                  assert len(actual['svg']) == 1, name
+                  digest = next(iter(actual['svg'].values()))
+                  assert all(v == digest for v in expected['svg'].values()), name
+          print(f'{len(mac)} contract cases matched')
+          PY
+      - run: cargo build --release --locked --workspace
+      - run: cargo test --release --locked --workspace
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-intel-contract
+          path: results/
